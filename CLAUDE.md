@@ -44,6 +44,10 @@ pre-commit run --all-files    # Format and lint
 # Run tests
 uv run pytest areal/tests/test_<topic>.py
 
+# Run MARFT smoke test (multi-agent RL)
+python -m areal.launcher.local examples/marft/gsm8k_proposer_verifier.py \
+  --config examples/marft/configs/smoke_test.yaml
+
 # Generate CLI docs
 uv run python docs/generate_cli_docs.py
 ```
@@ -85,6 +89,7 @@ uv run python docs/generate_cli_docs.py
 | Add Workflow           | `docs/customization/agent.md`, `areal/workflow/multi_turn.py` |
 | Add Dataset            | `docs/customization/`, `areal/dataset/gsm8k.py`               |
 | Add Reward             | `areal/api/reward_api.py`, `areal/reward/geometry3k.py`       |
+| Multi-Agent RL (MARFT) | `MARFT_IMPLEMENTATION.md`, `examples/marft/`                  |
 | Algorithm Details      | `docs/algorithms/*.md`                                        |
 | Quickstart             | `docs/tutorial/quickstart.md`                                 |
 | Architecture Deep Dive | `docs/lite/gsm8k_grpo.md`                                     |
@@ -106,3 +111,13 @@ instructions.
 
 - `/pr-review` - Intelligent PR code review with dynamic agent allocation
 - `/gen-commit-msg` - Generate commit message from staged changes
+- `/ralph-loop` - Start Ralph Wiggum iterative development loop
+- `/cancel-ralph` - Cancel active Ralph loop
+- `/help` - Explain Ralph Wiggum technique and available commands
+
+**Skills** (invoke with `/skill`):
+
+- `/add-workflow` - Guide for adding a new RolloutWorkflow
+- `/add-dataset` - Guide for adding a new dataset loader
+- `/add-reward` - Guide for adding a new reward function
+- `/debug-distributed` - Guide for debugging distributed training issues
