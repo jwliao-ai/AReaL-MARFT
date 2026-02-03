@@ -1,0 +1,140 @@
+# Quick smoke test config for MARFT development
+# Runs 1 training step with tiny model and small batch
+
+experiment_name: gsm8k-marft-smoke
+trial_name: test
+
+seed: 1
+enable_offload: false
+total_train_epochs: 1
+total_train_steps: 1  # Just 1 step for smoke test
+tokenizer_path: ${actor.path}
+
+cluster:
+  n_nodes: 1
+  n_gpus_per_node: 4
+  fileroot: /tmp/areal/experiments
+  name_resolve:
+    type: nfs
+    nfs_record_root: /tmp/areal/name_resolve
+
+allocation_mode: sglang:d1p1t1+d1p1t1  # Minimal allocation
+
+scheduler:
+  type: null
+
+rollout:
+  experiment_name: ${experiment_name}
+  trial_name: ${trial_name}
+  max_concurrent_rollouts: 4
+  queue_size: null
+  consumer_batch_size: ${train_dataset.batch_size}
+  max_head_offpolicyness: 0
+  enable_rollout_tracing: true
+  scheduling_spec: ${actor.scheduling_spec}
+  fileroot: ${cluster.fileroot}
+  tokenizer_path: ${tokenizer_path}
+  dump_to_file: true
+
+gconfig:
+  n_samples: 1
+  min_new_tokens: 0
+  max_new_tokens: 256  # Shorter for speed
+  greedy: false
+  temperature: 0.7
+
+actor:
+  experiment_name: ${experiment_name}
+  trial_name: ${trial_name}
+  path: /inspire/hdd/project/multi-agent/liaojunwei-p-liaojunwei/models/Qwen2.5-0.5B-Instruct  # Tiny model
+  init_from_scratch: false
+  disable_dropout: true
+  gradient_checkpointing: false  # Disable for speed
+  dtype: bfloat16
+  mb_spec:
+    max_tokens_per_mb: 4096
+  optimizer:
+    type: adam
+    lr: 1.0e-5
+    weight_decay: 0.01
+    gradient_clipping: 1.0
+  eps_clip: 0.2
+  temperature: ${gconfig.temperature}
+  reward_scaling: 1.0
+  reward_bias: 0.0
+  reward_clip: 10.0
+  kl_ctl: 0.01
+  ppo_n_minibatches: 1
+  discount: 1.0
+  gae_lambda: 0.95
+  adv_norm:
+    mean_level: batch
+    std_level: batch
+  max_new_tokens: ${gconfig.max_new_tokens}
+  marft:
+    training_mode: joint
+    agent_names:
+      - proposer
+      - verifier
+    agent_reward_weights:
+      proposer: 1.0
+      verifier: 1.0
+    shared_advantage_norm: false
+  scheduling_spec:
+    - task_type: worker
+      port_count: 2
+      gpu: 1
+      mem: 32
+      cmd: python3 -m areal.scheduler.rpc.rpc_server
+      env_vars: {}
+
+ref: null
+
+sglang:
+  model_path: ${actor.path}
+  random_seed: ${seed}
+  skip_tokenizer_init: true
+  dtype: ${actor.dtype}
+  context_length: 4096
+  mem_fraction_static: 0.7
+  disable_radix_cache: true
+
+train_dataset:
+  batch_size: 2  # Very small for smoke test
+  shuffle: true
+  pin_memory: false
+  num_workers: 0
+  path: areal.dataset.marft_gsm8k.get_marft_gsm8k_dataset
+  type: rl
+  max_length: 256
+  dataset_path: /inspire/hdd/project/multi-agent/liaojunwei-p-liaojunwei/data/gsm8k  # Local dataset path
+
+valid_dataset: null  # Skip validation for smoke test
+
+saver:
+  experiment_name: ${experiment_name}
+  trial_name: ${trial_name}
+  fileroot: ${cluster.fileroot}
+  freq_epochs: null
+  freq_steps: null
+
+recover:
+  mode: disabled
+  experiment_name: ${experiment_name}
+  trial_name: ${trial_name}
+  fileroot: ${cluster.fileroot}
+
+evaluator:
+  experiment_name: ${experiment_name}
+  trial_name: ${trial_name}
+  fileroot: ${cluster.fileroot}
+  freq_epochs: null
+
+stats_logger:
+  experiment_name: ${experiment_name}
+  trial_name: ${trial_name}
+  fileroot: ${cluster.fileroot}
+  wandb:
+    mode: disabled
+
+perf_tracer: null
