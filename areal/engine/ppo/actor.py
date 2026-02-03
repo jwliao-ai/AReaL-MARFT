@@ -126,6 +126,16 @@ class PPOActor:
 
     @trace_perf("ppo_actor.compute_advantages", category="compute")
     def compute_advantages(self, data: dict[str, Any]) -> dict[str, Any]:
+        # Check if this is multi-agent trajectory
+        is_multi_agent = "agent_ids" in data and "num_agents" in data
+
+        if is_multi_agent:
+            return self._compute_advantages_multi_agent(data)
+        else:
+            return self._compute_advantages_single_agent(data)
+
+    def _compute_advantages_single_agent(self, data: dict[str, Any]) -> dict[str, Any]:
+        """Original single-agent advantage computation (backward compatible)."""
         bs = data["input_ids"].shape[0]
         max_seqlen = data["input_ids"].shape[1]
         batch_indices = torch.arange(
@@ -231,6 +241,163 @@ class PPOActor:
 
         return data
 
+    def _compute_advantages_multi_agent(self, data: dict[str, Any]) -> dict[str, Any]:
+        """Compute advantages for multi-agent trajectories.
+
+        Supports both scalar (team) and per-agent rewards. Computes GAE for each
+        agent separately, then optionally normalizes advantages across all agents
+        or per-agent depending on config.
+        """
+        agent_names = data["agent_names"]
+        agent_ids = data["agent_ids"]  # Shape: [batch, seq]
+
+        # Parse rewards: dict[str, Tensor] or scalar
+        rewards_input = data["rewards"]
+        if isinstance(rewards_input, dict):
+            # Per-agent rewards
+            rewards_dict = {
+                agent_name: reward.to(agent_ids.device)
+                if isinstance(reward, torch.Tensor)
+                else torch.tensor(reward, device=agent_ids.device)
+                for agent_name, reward in rewards_input.items()
+            }
+        else:
+            # Team reward: all agents get same reward
+            if isinstance(rewards_input, torch.Tensor):
+                reward_value = rewards_input.to(agent_ids.device)
+            else:
+                reward_value = torch.tensor(
+                    rewards_input, device=agent_ids.device, dtype=torch.float32
+                )
+            rewards_dict = {agent_name: reward_value for agent_name in agent_names}
+
+        bs = data["input_ids"].shape[0]
+        max_seqlen = data["input_ids"].shape[1]
+
+        # Initialize advantages tensor (will be populated per agent)
+        all_advantages = torch.zeros(
+            bs, max_seqlen, dtype=torch.float32, device=agent_ids.device
+        )
+
+        loss_mask = data["loss_mask"].float()
+        loss_mask = torch.roll(loss_mask, shifts=-1, dims=-1)
+
+        # Process logprobs (same as single-agent)
+        if not self.config.use_decoupled_loss and self.config.recompute_logprob:
+            prox_logp_value = data["prox_logp"]
+            if prox_logp_value is None:
+                raise ValueError(
+                    "prox_logp is None but recompute_logprob=True. "
+                    "This indicates compute_logp() was skipped incorrectly."
+                )
+            old_logp = data["logprobs"] = prox_logp_value
+        else:
+            old_logp = torch.roll(data["logprobs"], shifts=-1, dims=-1)
+            if not self.config.use_decoupled_loss:
+                data["prox_logp"] = old_logp
+
+        ref_logp = data.get("ref_logp")
+        if ref_logp is None:
+            ref_logp = torch.zeros_like(old_logp)
+        ref_logp *= loss_mask
+        old_logp *= loss_mask
+
+        # Compute per-agent advantages
+        for agent_idx, agent_name in enumerate(agent_names):
+            agent_id = agent_idx + 1  # Agent IDs start at 1 (0 is prompt)
+            agent_mask = (agent_ids == agent_id).float()
+
+            # Extract agent-specific reward score
+            reward_score = rewards_dict[agent_name]
+            if reward_score.dim() == 0:
+                # Scalar reward: expand to batch
+                reward_score = reward_score.unsqueeze(0).expand(bs)
+            reward_score = (reward_score + self.reward_bias) * self.reward_scaling
+            reward_score = torch.clip(
+                reward_score, max=self.reward_clip, min=-self.reward_clip
+            )
+
+            # Apply reward normalization if configured
+            if self.reward_norm:
+                reward_score = self.reward_norm(reward_score)
+
+            # Compute KL-regularized rewards for this agent
+            agent_loss_mask = loss_mask * agent_mask
+            kl_rewards = -self.kl_ctl * self.kl_estimator(
+                old_logp * agent_mask, ref_logp * agent_mask
+            )
+            rewards = kl_rewards.clone()
+
+            # Add task reward at the last agent token before EOS
+            attn_mask = data["attention_mask"]
+            seqlens = attn_mask.sum(-1).long()
+
+            # Find last token for this agent
+            agent_token_positions = agent_loss_mask.nonzero(as_tuple=False)
+            if len(agent_token_positions) > 0:
+                # Get last position per sequence for this agent
+                for batch_idx in range(bs):
+                    agent_tokens_in_seq = agent_token_positions[
+                        agent_token_positions[:, 0] == batch_idx
+                    ]
+                    if len(agent_tokens_in_seq) > 0:
+                        last_agent_pos = agent_tokens_in_seq[-1, 1].item()
+                        rewards[batch_idx, last_agent_pos] += reward_score[batch_idx]
+
+            # Compute GAE for this agent
+            if "values" not in data:
+                values = torch.zeros_like(rewards)
+            else:
+                values = data["values"]
+
+            advantages_reversed = [
+                torch.zeros(bs, dtype=torch.float32, device=values.device)
+            ]
+            lastgaelam = 0
+            seq_no_eos_mask = seqlens == attn_mask.shape[1]
+            nextvalues = values[:, max_seqlen - 1] * seq_no_eos_mask
+
+            for t in reversed(range(max_seqlen - 1)):
+                delta = rewards[:, t] + self.discount * nextvalues - values[:, t]
+                newgaelam = delta + self.discount * self.gae_lambda * lastgaelam
+
+                # Only update for this agent's tokens
+                mask = agent_loss_mask[:, t]
+                nextvalues = nextvalues * (1 - mask) + values[:, t] * mask
+                lastgaelam = lastgaelam * (1 - mask) + newgaelam * mask
+                advantages_reversed.append(lastgaelam)
+
+            agent_advantages = torch.stack(advantages_reversed[::-1], dim=1)
+
+            # Store advantages for this agent (will normalize later)
+            all_advantages += agent_advantages * agent_mask
+
+        # Normalize advantages (shared or per-agent)
+        if self.adv_norm is not None:
+            if self.config.marft and self.config.marft.shared_advantage_norm:
+                # Shared normalization across all agents
+                all_advantages = self.adv_norm(all_advantages, loss_mask)
+            else:
+                # Per-agent normalization
+                for agent_idx, agent_name in enumerate(agent_names):
+                    agent_id = agent_idx + 1
+                    agent_mask = (agent_ids == agent_id).float()
+                    agent_loss_mask = loss_mask * agent_mask
+                    # Normalize only this agent's advantages
+                    agent_adv = all_advantages * agent_mask
+                    agent_adv_norm = self.adv_norm(agent_adv, agent_loss_mask)
+                    # Replace this agent's portion with normalized values
+                    all_advantages = (
+                        all_advantages * (1 - agent_mask) + agent_adv_norm * agent_mask
+                    )
+
+        # Store results
+        data["advantages"] = all_advantages
+        data["loss_mask"] = loss_mask
+        data["logprobs"] = old_logp
+
+        return data
+
     @trace_perf("ppo_actor.ppo_update", category="compute")
     @stats_tracker.scope_func_wrapper("ppo_actor")
     def ppo_update(self, data: dict[str, Any]) -> None:
@@ -319,26 +486,53 @@ class PPOActor:
             # Get current version for proximal approximation metrics
             current_version = self.engine.get_version()
 
+            # Determine if multi-agent
+            is_multi_agent = "agent_ids" in data and "num_agents" in data
+
             for mb in mb_inputs.mbs:
-                train_stat = self.engine.train_batch(
-                    mb,
-                    loss_fn=functools.partial(
-                        grpo_loss_fn,
-                        eps_clip=self.config.eps_clip,
-                        eps_clip_higher=self.config.eps_clip_higher,
-                        c_clip=self.config.c_clip,
-                        behav_imp_weight_cap=self.config.behav_imp_weight_cap,
-                        m2_threshold=self.m2_threshold,
-                        importance_sampling_level=self.config.importance_sampling_level,
-                        current_version=current_version,
-                        prox_logp_method=self.config.prox_logp_method,
-                        use_sapo_loss=self.config.use_sapo_loss,
-                        sapo_tau_pos=self.config.sapo_tau_pos,
-                        sapo_tau_neg=self.config.sapo_tau_neg,
-                        use_decoupled_loss=self.config.use_decoupled_loss,
-                    ),
-                    loss_weight_fn=lambda x: x["loss_mask"].count_nonzero(),
-                )
+                if is_multi_agent and self.config.marft:
+                    # Multi-agent loss function
+                    train_stat = self.engine.train_batch(
+                        mb,
+                        loss_fn=functools.partial(
+                            grpo_loss_fn_multi_agent,
+                            marft_config=self.config.marft,
+                            eps_clip=self.config.eps_clip,
+                            eps_clip_higher=self.config.eps_clip_higher,
+                            c_clip=self.config.c_clip,
+                            behav_imp_weight_cap=self.config.behav_imp_weight_cap,
+                            m2_threshold=self.m2_threshold,
+                            importance_sampling_level=self.config.importance_sampling_level,
+                            current_version=current_version,
+                            prox_logp_method=self.config.prox_logp_method,
+                            use_sapo_loss=self.config.use_sapo_loss,
+                            sapo_tau_pos=self.config.sapo_tau_pos,
+                            sapo_tau_neg=self.config.sapo_tau_neg,
+                            use_decoupled_loss=self.config.use_decoupled_loss,
+                        ),
+                        loss_weight_fn=lambda x: x["loss_mask"].count_nonzero(),
+                    )
+                else:
+                    # Single-agent loss function (original)
+                    train_stat = self.engine.train_batch(
+                        mb,
+                        loss_fn=functools.partial(
+                            grpo_loss_fn,
+                            eps_clip=self.config.eps_clip,
+                            eps_clip_higher=self.config.eps_clip_higher,
+                            c_clip=self.config.c_clip,
+                            behav_imp_weight_cap=self.config.behav_imp_weight_cap,
+                            m2_threshold=self.m2_threshold,
+                            importance_sampling_level=self.config.importance_sampling_level,
+                            current_version=current_version,
+                            prox_logp_method=self.config.prox_logp_method,
+                            use_sapo_loss=self.config.use_sapo_loss,
+                            sapo_tau_pos=self.config.sapo_tau_pos,
+                            sapo_tau_neg=self.config.sapo_tau_neg,
+                            use_decoupled_loss=self.config.use_decoupled_loss,
+                        ),
+                        loss_weight_fn=lambda x: x["loss_mask"].count_nonzero(),
+                    )
                 stats_tracker.scalar(**train_stat)
 
 
@@ -506,6 +700,100 @@ def grpo_loss_fn(
         )
 
     return loss
+
+
+def grpo_loss_fn_multi_agent(
+    logprobs: torch.Tensor,
+    entropy: torch.Tensor,
+    input_data: dict,
+    marft_config: "MARFTConfig",  # noqa: F821
+    **kwargs,
+):
+    """Multi-agent wrapper for GRPO loss function.
+
+    Supports joint and sequential training modes:
+    - Joint: Compute weighted loss for all agents
+    - Sequential: Only train active_agent
+
+    Parameters
+    ----------
+    logprobs : torch.Tensor
+        Current policy log probabilities.
+    entropy : torch.Tensor
+        Entropy values.
+    input_data : dict
+        Input data with multi-agent fields (agent_ids, num_agents, agent_names).
+    marft_config : MARFTConfig
+        Multi-agent configuration.
+    **kwargs
+        Additional arguments passed to grpo_loss_fn.
+
+    Returns
+    -------
+    torch.Tensor
+        Combined loss value.
+    """
+    agent_ids = input_data["agent_ids"]
+    agent_names = input_data["agent_names"]
+    loss_mask = input_data["loss_mask"].bool()
+
+    if marft_config.training_mode == "sequential":
+        # Sequential: only train active agent
+        active_agent = marft_config.active_agent
+        if active_agent not in agent_names:
+            raise ValueError(
+                f"active_agent '{active_agent}' not in agent_names {agent_names}"
+            )
+
+        active_agent_id = agent_names.index(active_agent) + 1
+        active_mask = agent_ids == active_agent_id
+        # Combine with original loss_mask
+        masked_input_data = input_data.copy()
+        masked_input_data["loss_mask"] = loss_mask & active_mask
+
+        return grpo_loss_fn(
+            logprobs=logprobs,
+            entropy=entropy,
+            input_data=masked_input_data,
+            **kwargs,
+        )
+
+    else:  # Joint mode
+        # Compute weighted loss for all agents
+        total_loss = 0.0
+        total_weight = 0.0
+
+        for agent_idx, agent_name in enumerate(agent_names):
+            agent_id = agent_idx + 1
+            agent_mask = agent_ids == agent_id
+            agent_loss_mask = loss_mask & agent_mask
+
+            # Skip if no tokens for this agent
+            if not agent_loss_mask.any():
+                continue
+
+            # Prepare masked input for this agent
+            agent_input_data = input_data.copy()
+            agent_input_data["loss_mask"] = agent_loss_mask
+
+            # Compute agent loss
+            agent_loss = grpo_loss_fn(
+                logprobs=logprobs,
+                entropy=entropy,
+                input_data=agent_input_data,
+                **kwargs,
+            )
+
+            # Apply agent weight
+            agent_weight = marft_config.agent_reward_weights.get(agent_name, 1.0)
+            total_loss += agent_weight * agent_loss
+            total_weight += agent_weight
+
+        # Normalize by total weight if needed
+        if total_weight > 0:
+            return total_loss / total_weight
+        else:
+            return total_loss
 
 
 # =============================================================================
