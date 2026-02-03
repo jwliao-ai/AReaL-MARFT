@@ -73,6 +73,7 @@ For detailed examples, see the experiment configurations in the `examples/` dire
 - [ArchonEngine Configuration](section-archon-engine)
 - [DistributedDataParallel Configuration](section-distributed-data-parallel)
 - [FP8Engine Configuration](section-fp8-engine)
+- [MARFT Configuration](section-marft)
 - [MegatronEngine Configuration](section-megatron-engine)
 - [OpenAIProxy Configuration](section-open-ai-proxy)
 - [PerfTracer Configuration](section-perf-tracer)
@@ -382,6 +383,7 @@ Configuration for PPO actor model, a subclass of a TrainEngine.
 | `log_agent_stats`           | boolean                                             | `False`               | Log statistics for agent trajectories                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `log_agent_stats_keys`      | list of string                                      | **Required**          | Keys for logging agent trajectory statistics                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `max_new_tokens`            | integer                                             | `1024`                | Maximum number of new tokens to generate                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `marft`                     | [`MARFTConfig`](section-marft)                      | **Required**          | Multi-Agent RL Fine-Tuning configuration.                                                                                                                                                                                                                                                                                                                                                                                                                    |
 
 (section-ppo-critic)=
 
@@ -613,16 +615,17 @@ https://docs.vllm.ai/en/stable/api/index.html for detailed documentation.
 
 Configuration for training dataset loading and preprocessing.
 
-| Parameter     | Type            | Default      | Description                                                                      |
-| ------------- | --------------- | ------------ | -------------------------------------------------------------------------------- |
-| `path`        | string          | **Required** | Path to the dataset. Can be a local path or a HuggingFace dataset name.          |
-| `type`        | string          | **Required** | Type of training method, e.g., 'sft', 'rl', etc.                                 |
-| `batch_size`  | integer         | `1`          | Batch size for the dataloader                                                    |
-| `shuffle`     | boolean         | `True`       | Whether to shuffle the dataset                                                   |
-| `pin_memory`  | boolean         | `False`      | Pin memory for faster data loading (set True for GPU training)                   |
-| `num_workers` | integer         | `0`          | Number of worker processes for data loading                                      |
-| `drop_last`   | boolean         | `True`       | Drop the last incomplete batch                                                   |
-| `max_length`  | integer \| None | `None`       | Maximum token length of sequences in dataset. Longer sequences are filtered out. |
+| Parameter      | Type            | Default      | Description                                                                          |
+| -------------- | --------------- | ------------ | ------------------------------------------------------------------------------------ |
+| `path`         | string          | **Required** | Path to the dataset. Can be a local path or a HuggingFace dataset name.              |
+| `type`         | string          | **Required** | Type of training method, e.g., 'sft', 'rl', etc.                                     |
+| `batch_size`   | integer         | `1`          | Batch size for the dataloader                                                        |
+| `shuffle`      | boolean         | `True`       | Whether to shuffle the dataset                                                       |
+| `pin_memory`   | boolean         | `False`      | Pin memory for faster data loading (set True for GPU training)                       |
+| `num_workers`  | integer         | `0`          | Number of worker processes for data loading                                          |
+| `drop_last`    | boolean         | `True`       | Drop the last incomplete batch                                                       |
+| `max_length`   | integer \| None | `None`       | Maximum token length of sequences in dataset. Longer sequences are filtered out.     |
+| `dataset_path` | string \| None  | `None`       | Actual dataset path for custom dataset loaders. Used when 'path' is a function path. |
 
 (section-valid-dataset)=
 
@@ -633,16 +636,17 @@ Configuration for validation dataset loading and preprocessing.
 It has different default values with `TrainDatasetConfig`. `shuffle` and `drop_last`
 default to False.
 
-| Parameter     | Type            | Default      | Description                                                                      |
-| ------------- | --------------- | ------------ | -------------------------------------------------------------------------------- |
-| `path`        | string          | **Required** | Path to the dataset. Can be a local path or a HuggingFace dataset name.          |
-| `type`        | string          | **Required** | Type of training method, e.g., 'sft', 'rl', etc.                                 |
-| `batch_size`  | integer         | `1`          | Batch size for the dataloader                                                    |
-| `shuffle`     | boolean         | `False`      | Whether to shuffle the dataset                                                   |
-| `pin_memory`  | boolean         | `False`      | Pin memory for faster data loading (set True for GPU training)                   |
-| `num_workers` | integer         | `0`          | Number of worker processes for data loading                                      |
-| `drop_last`   | boolean         | `False`      | Drop the last incomplete batch                                                   |
-| `max_length`  | integer \| None | `None`       | Maximum token length of sequences in dataset. Longer sequences are filtered out. |
+| Parameter      | Type            | Default      | Description                                                                          |
+| -------------- | --------------- | ------------ | ------------------------------------------------------------------------------------ |
+| `path`         | string          | **Required** | Path to the dataset. Can be a local path or a HuggingFace dataset name.              |
+| `type`         | string          | **Required** | Type of training method, e.g., 'sft', 'rl', etc.                                     |
+| `batch_size`   | integer         | `1`          | Batch size for the dataloader                                                        |
+| `shuffle`      | boolean         | `False`      | Whether to shuffle the dataset                                                       |
+| `pin_memory`   | boolean         | `False`      | Pin memory for faster data loading (set True for GPU training)                       |
+| `num_workers`  | integer         | `0`          | Number of worker processes for data loading                                          |
+| `drop_last`    | boolean         | `False`      | Drop the last incomplete batch                                                       |
+| `max_length`   | integer \| None | `None`       | Maximum token length of sequences in dataset. Longer sequences are filtered out.     |
+| `dataset_path` | string \| None  | `None`       | Actual dataset path for custom dataset loaders. Used when 'path' is a function path. |
 
 (section-cluster)=
 
@@ -842,6 +846,24 @@ is disabled.
 | `num_layers_at_start_in_bf16` | integer | `1`             | Number of layers at start to keep in BF16 when first_last_layers_bf16 is True.                                                                                                                              |
 | `num_layers_at_end_in_bf16`   | integer | `1`             | Number of layers at end to keep in BF16 when first_last_layers_bf16 is True.                                                                                                                                |
 | `direct_convert`              | boolean | `True`          | Whether to use direct FP8 conversion during weight updates and save/load. When True, FP8 parameters are directly converted between TE FP8 and PyTorch FP8 without intermediate dequantization/quantization. |
+
+(section-marft)=
+
+## MARFT Configuration
+
+Multi-Agent Reinforcement Fine-Tuning configuration.
+
+Controls how multiple agents interact and are trained together. Supports both joint
+training (all agents update together) and sequential training (agents update
+alternately).
+
+| Parameter               | Type           | Default      | Description                                                                                                                                                |
+| ----------------------- | -------------- | ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `training_mode`         | string         | `"joint"`    | Training mode for multi-agent RL. 'joint': update all agents together. 'sequential': update only active_agent per step. **Choices:** `joint`, `sequential` |
+| `active_agent`          | string \| None | `None`       | Active agent name for sequential training mode. Ignored in joint mode. Must match an agent in agent_names.                                                 |
+| `agent_names`           | list of string | **Required** | List of agent names in the workflow (e.g., \['proposer', 'verifier'\]). Populated automatically by the workflow if not specified.                          |
+| `agent_reward_weights`  | `dict`         | **Required** | Per-agent loss weighting in joint mode. Keys are agent names, values are weights (default 1.0 for unlisted agents).                                        |
+| `shared_advantage_norm` | boolean        | `False`      | Whether to normalize advantages across all agents (True) or per-agent (False).                                                                             |
 
 (section-megatron-engine)=
 

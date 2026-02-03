@@ -133,7 +133,7 @@ class TestMultiAgentAdvantages:
 
         # Simulate per-agent normalization
         for agent_id in [1, 2]:
-            agent_mask = (agent_ids == agent_id)
+            agent_mask = agent_ids == agent_id
             agent_valid_mask = valid_mask & agent_mask
             if agent_valid_mask.sum() > 0:
                 agent_adv = advantages[agent_valid_mask]

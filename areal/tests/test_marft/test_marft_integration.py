@@ -17,6 +17,7 @@ class MockInferenceEngine:
 
     async def agenerate(self, req):
         """Generate mock responses."""
+
         # Mock response based on request
         class MockResponse:
             def __init__(self, req, tokenizer):
@@ -25,8 +26,12 @@ class MockInferenceEngine:
                 self.input_len = len(req.input_ids)
 
                 # Mock output: "Answer: 4"
-                output_text = "Let me solve this step by step. The answer is \\boxed{4}."
-                self.output_tokens = tokenizer.encode(output_text, add_special_tokens=False)
+                output_text = (
+                    "Let me solve this step by step. The answer is \\boxed{4}."
+                )
+                self.output_tokens = tokenizer.encode(
+                    output_text, add_special_tokens=False
+                )
                 self.output_len = len(self.output_tokens)
                 self.output_logprobs = [0.0] * self.output_len
                 self.output_versions = [1] * self.output_len

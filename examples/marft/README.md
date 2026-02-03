@@ -1,7 +1,7 @@
 # MARFT Examples
 
-Multi-Agent Reinforcement Fine-Tuning (MARFT) examples for training multiple
-specialized agents that collaborate on tasks.
+Multi-Agent Reinforcement Fine-Tuning (MARFT) examples for training multiple specialized
+agents that collaborate on tasks.
 
 ## Overview
 
@@ -51,6 +51,7 @@ python -m areal.launcher.local examples/marft/gsm8k_proposer_verifier.py \
 ### Training Modes
 
 **Joint Mode** (default): All agents update together
+
 ```yaml
 marft:
   training_mode: joint
@@ -60,6 +61,7 @@ marft:
 ```
 
 **Sequential Mode**: Agents alternate training
+
 ```yaml
 marft:
   training_mode: sequential
@@ -69,12 +71,14 @@ marft:
 ### Advantage Normalization
 
 **Per-Agent** (default): Normalize each agent separately
+
 ```yaml
 marft:
   shared_advantage_norm: false
 ```
 
 **Shared**: Normalize across all agents
+
 ```yaml
 marft:
   shared_advantage_norm: true
@@ -100,13 +104,15 @@ allocation_mode: sglang:d3p1t1+d3p1t1
 ### Adding New Agents
 
 1. **Create workflow** in `areal/workflow/marft/`:
+
    ```python
    class MyWorkflow(SequentialTurnBasedWorkflow):
        def get_agent_names(self) -> list[str]:
            return ["agent1", "agent2", "agent3"]
    ```
 
-2. **Define agent configs** in training script:
+1. **Define agent configs** in training script:
+
    ```python
    agent_configs = {
        "agent1": {"gconfig_overrides": {"max_new_tokens": 512}},
@@ -114,7 +120,8 @@ allocation_mode: sglang:d3p1t1+d3p1t1
    }
    ```
 
-3. **Set reward function**:
+1. **Set reward function**:
+
    ```python
    async def _compute_rewards(self, trajectory, data):
        # Return dict[str, float] for per-agent rewards
@@ -130,6 +137,7 @@ See `areal/dataset/marft_gsm8k.py` for template.
 For offline environments or to avoid downloading from Hugging Face:
 
 1. **Download dataset** to local directory with the expected structure:
+
    ```
    /path/to/gsm8k/
    ├── main/
@@ -137,7 +145,8 @@ For offline environments or to avoid downloading from Hugging Face:
    │   └── test.parquet
    ```
 
-2. **Update config** to use local path:
+1. **Update config** to use local path:
+
    ```yaml
    train_dataset:
      path: areal.dataset.marft_gsm8k.get_marft_gsm8k_dataset
@@ -145,26 +154,31 @@ For offline environments or to avoid downloading from Hugging Face:
      dataset_path: /path/to/gsm8k  # Local directory path
    ```
 
-The dataset loader automatically detects local directories and loads from parquet files instead of downloading from Hugging Face.
+The dataset loader automatically detects local directories and loads from parquet files
+instead of downloading from Hugging Face.
 
 ## Troubleshooting
 
 **Issue**: OOM during training
+
 - Reduce `train_dataset.batch_size`
 - Reduce `actor.mb_spec.max_tokens_per_mb`
 - Enable `actor.gradient_checkpointing: true`
 - Use smaller model or fewer GPUs for rollout
 
 **Issue**: Training very slow
+
 - Increase `train_dataset.batch_size`
 - Use more GPUs for rollout
 - Disable rollout tracing: `rollout.enable_rollout_tracing: false`
 
 **Issue**: Rewards always 0
+
 - Check reward function is working: add logging
 - Verify agent output format matches reward extraction logic
 
 **Issue**: Multi-agent trajectories malformed
+
 - Check `agent_ids` field exists in trajectory
 - Verify `turn_boundaries` are correct
 - Enable `rollout.dump_to_file: true` to inspect trajectories
@@ -174,8 +188,8 @@ The dataset loader automatically detects local directories and loads from parque
 After verifying proposer-verifier works:
 
 1. **Add competitive scenarios**: Debate, negotiation
-2. **True multi-agent datasets**: Agent interaction data
-3. **Concurrent generation**: Agents generate in parallel
-4. **Advanced training**: Self-play, curriculum learning
+1. **True multi-agent datasets**: Agent interaction data
+1. **Concurrent generation**: Agents generate in parallel
+1. **Advanced training**: Self-play, curriculum learning
 
 See the plan document for detailed roadmap.
