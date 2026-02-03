@@ -37,6 +37,29 @@ class RolloutWorkflow(ABC):
         raise NotImplementedError()
 
 
+class MultiAgentRolloutWorkflow(RolloutWorkflow):
+    """Base class for multi-agent workflows.
+
+    Multi-agent workflows produce trajectories with agent identification and
+    support per-agent reward computation. Trajectories include:
+    - agent_ids: Tensor marking which agent generated each token (0=prompt, 1+=agent_id)
+    - num_agents: Number of agents in the workflow
+    - agent_names: List of agent names (e.g., ["proposer", "verifier"])
+    - rewards: Per-agent rewards dict or scalar team reward
+    """
+
+    @abstractmethod
+    def get_agent_names(self) -> list[str]:
+        """Return agent names in this workflow.
+
+        Returns
+        -------
+        list[str]
+            List of agent names (e.g., ["proposer", "verifier"])
+        """
+        raise NotImplementedError()
+
+
 class AgentWorkflow(ABC):
     @abstractmethod
     async def run(

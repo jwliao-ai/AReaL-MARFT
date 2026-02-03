@@ -865,6 +865,52 @@ class TrainEngineConfig:
 
 
 @dataclass
+class MARFTConfig:
+    """Multi-Agent Reinforcement Fine-Tuning configuration.
+
+    Controls how multiple agents interact and are trained together. Supports
+    both joint training (all agents update together) and sequential training
+    (agents update alternately).
+    """
+
+    training_mode: str = field(
+        default="joint",
+        metadata={
+            "help": "Training mode for multi-agent RL. 'joint': update all agents together. "
+            "'sequential': update only active_agent per step.",
+            "choices": ["joint", "sequential"],
+        },
+    )
+    active_agent: str | None = field(
+        default=None,
+        metadata={
+            "help": "Active agent name for sequential training mode. "
+            "Ignored in joint mode. Must match an agent in agent_names."
+        },
+    )
+    agent_names: list[str] = field(
+        default_factory=list,
+        metadata={
+            "help": "List of agent names in the workflow (e.g., ['proposer', 'verifier']). "
+            "Populated automatically by the workflow if not specified."
+        },
+    )
+    agent_reward_weights: dict[str, float] = field(
+        default_factory=dict,
+        metadata={
+            "help": "Per-agent loss weighting in joint mode. "
+            "Keys are agent names, values are weights (default 1.0 for unlisted agents)."
+        },
+    )
+    shared_advantage_norm: bool = field(
+        default=False,
+        metadata={
+            "help": "Whether to normalize advantages across all agents (True) or per-agent (False)."
+        },
+    )
+
+
+@dataclass
 class PPOActorConfig(TrainEngineConfig):
     """Configuration for PPO actor model, a subclass of a TrainEngine."""
 
@@ -1006,6 +1052,12 @@ class PPOActorConfig(TrainEngineConfig):
     max_new_tokens: int = field(
         default=1024,
         metadata={"help": "Maximum number of new tokens to generate"},
+    )
+
+    # Multi-Agent RL (MARFT)
+    marft: MARFTConfig = field(
+        default_factory=MARFTConfig,
+        metadata={"help": "Multi-Agent RL Fine-Tuning configuration."},
     )
 
     def should_compute_prox_logp(self) -> bool:
@@ -1783,6 +1835,12 @@ class _DatasetConfig:
         default=None,
         metadata={
             "help": "Maximum token length of sequences in dataset. Longer sequences are filtered out."
+        },
+    )
+    dataset_path: str | None = field(
+        default=None,
+        metadata={
+            "help": "Actual dataset path for custom dataset loaders. Used when 'path' is a function path."
         },
     )
 
