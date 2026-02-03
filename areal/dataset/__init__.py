@@ -22,6 +22,20 @@ def _get_custom_dataset(
     processor: Optional["ProcessorMixin"] = None,
     **kwargs,
 ) -> "Dataset":
+    # Handle MARFT datasets (these use custom function paths)
+    if "marft" in path and "gsm8k" in path and type == "rl":
+        from .marft_gsm8k import get_marft_gsm8k_dataset
+
+        # For MARFT, path should be the actual dataset path (e.g., local dir or HF ID)
+        # Check if dataset_path is provided in kwargs
+        dataset_path = kwargs.pop("dataset_path", "openai/gsm8k")
+        return get_marft_gsm8k_dataset(
+            path=dataset_path,
+            split=split,
+            tokenizer=tokenizer,
+            max_length=max_length,
+            **kwargs,
+        )
     if "gsm8k" in path and type == "sft":
         from .gsm8k import get_gsm8k_sft_dataset
 
@@ -117,6 +131,13 @@ def get_custom_dataset(
     **kwargs,
 ) -> "Dataset":
     if dataset_config is not None:
+        # Include dataset_path in kwargs if provided
+        if (
+            hasattr(dataset_config, "dataset_path")
+            and dataset_config.dataset_path is not None
+        ):
+            kwargs["dataset_path"] = dataset_config.dataset_path
+
         return _get_custom_dataset(
             path=dataset_config.path,
             type=dataset_config.type,

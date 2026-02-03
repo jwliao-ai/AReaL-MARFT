@@ -1,4 +1,35 @@
+import os
+
 from datasets import load_dataset
+
+
+def _load_gsm8k_dataset(path: str, split: str):
+    """Helper to load GSM8K from either local path or Hugging Face.
+
+    Parameters
+    ----------
+    path : str
+        Dataset path. Can be either:
+        - Hugging Face dataset ID (e.g., "openai/gsm8k")
+        - Local directory path containing the dataset files
+    split : str
+        Dataset split ("train" or "test").
+
+    Returns
+    -------
+    Dataset
+        Loaded dataset.
+    """
+    if os.path.isdir(path):
+        # Load from local directory
+        main_dir = os.path.join(path, "main")
+        if os.path.isdir(main_dir):
+            return load_dataset("parquet", data_dir=main_dir, split=split)
+        else:
+            return load_dataset("parquet", data_dir=path, split=split)
+    else:
+        # Load from Hugging Face hub
+        return load_dataset(path=path, name="main", split=split)
 
 
 def get_gsm8k_sft_dataset(
@@ -7,7 +38,7 @@ def get_gsm8k_sft_dataset(
     tokenizer,
     max_length: int | None = None,
 ):
-    dataset = load_dataset(path=path, name="main", split=split)
+    dataset = _load_gsm8k_dataset(path, split)
 
     def process(sample):
         seq_token = tokenizer.encode(
@@ -32,7 +63,7 @@ def get_gsm8k_rl_dataset(
     tokenizer,
     max_length: int | None = None,
 ):
-    dataset = load_dataset(path=path, name="main", split=split)
+    dataset = _load_gsm8k_dataset(path, split)
 
     def process(sample):
         messages = [
